@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="author" content="Matt Smith" />
+    <meta name="description" content="Closeness-weighted voting metrics and strategic dissent explorer for Toronto City Council (2023–2026)" />
+    <title>Toronto City Council Voting Metrics (2023–2026) — mjksmith</title>
+    <link rel="stylesheet" type="text/css" href="../style.css" />
+    <style>
+        main {
+            max-width: 920px;
+        }
+	table, th, td {
+	  border: 1px solid black;
+	  padding: 5px;
+	  border-collapse: collapse;
+	}
+        table td:first-child {
+           text-align: right;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 14px;
+            align-items: center;
+            margin: 12px 0 8px 0;
+            font-size: 0.92rem;
+        }
+        .controls label {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            white-space: nowrap;
+        }
+        .controls input[type="range"] {
+            width: 88px;
+        }
+        .mono {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-variant-numeric: tabular-nums;
+        }
+        .plot-wrap {
+            position: relative;
+            width: 100%;
+            height: 480px;
+            border: 1px solid #ccc;
+            background: #fff;
+            box-sizing: border-box;
+        }
+        @media (max-width: 640px) {
+            .plot-wrap {
+                height: 360px;
+            }
+        }
+        #plot {
+            display: block;
+            width: 100%;
+            height: 100%;
+            cursor: crosshair;
+        }
+        #tooltip {
+            display: none;
+            position: absolute;
+            z-index: 10;
+            pointer-events: none;
+            max-width: 270px;
+            background: #fff;
+            color: #111;
+            border: 1px solid #666;
+            padding: 7px 9px;
+            font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+            font-size: 12px;
+            line-height: 1.35;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+        }
+        #tooltip .tt-name {
+            font-weight: 600;
+        }
+        #tooltip .tt-sub {
+            color: #555;
+            margin-bottom: 5px;
+        }
+        #tooltip .tt-grid {
+            display: grid;
+            grid-template-columns: auto auto;
+            gap: 2px 12px;
+        }
+        #tooltip .tt-lbl {
+            color: #555;
+        }
+        #tooltip .tt-val {
+            text-align: right;
+        }
+        .plot-footer {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px 14px;
+            margin-top: 6px;
+            font-size: 0.85rem;
+            color: #444;
+        }
+        .legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 14px;
+            align-items: center;
+        }
+        .legend-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .legend-dot {
+            display: inline-block;
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+        }
+        .formula {
+            margin: 0.6em 0 0.6em 1.5em;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.92em;
+        }
+    </style>
+</head>
+
+<body>
+    <main>
+        <p><a href="/">&larr; mjksmith.com</a></p>
+
+        <h1>Toronto City Council Voting Metrics (2023&ndash;2026)</h1>
+        <p>
+	    Most recorded votes on the Toronto City Council pass by a
+	    comfortable margin. This means a strategic councillor could
+	    significantly adjust their voting metrics (e.g. agreement with
+	    Olivia Chow, voting records on certain issues) by flipping their
+	    vote during a blowout without changing the outcome.
+	    <br />
+	    <br />
+	    To measure this effect, I rescore the voting records of each
+	    councillor across 120 significant Council votes from July 2023 to
+	    July 2026, assigning more weight to closer votes.
+	    <br />
+	    <br />
+	    Specifically, I measure the margin that each vote passes by and weight that vote by an exponentially-decreasing amount as the margin increases:
+	    <table>
+		    <tr><th>Vote Margin</th><th>Weight</th></tr>
+		    <tr><td>1</td><td>1.0</td></tr>
+		    <tr><td>2</td><td>0.6</td></tr>
+		    <tr><td>3</td><td>0.36</td></tr>
+		    <tr><td>4</td><td>0.216</td></tr>
+		    <tr><td>5</td><td>0.1296</td></tr>
+		    <tr><td>6</td><td>0.7776</td></tr>
+		    <tr><td>k</td><td>0.6<sup>k-1</sup></td></tr>
+	    </table>
+	    <br />
+	    Why 0.6? I originally wanted 0.5 (progressive halving seems like a
+	    natural weighting) but it turns out that this puts almost all of
+	    the weights on a handful of blowouts (where the margin of victory
+	    is just 1 vote). 0.6 IMO strikes the best balance but you can tune
+	    the value on the interactive plot below.
+	    <br />
+	    This work originally came out of a desire to prove that Stephen
+	    Holyday was even more contrarian than his 15.8% win rate would
+	    suggest, and indeed we see that his weighted win rate is something
+	    like 11.8%.
+        </p>
+
+        <div class="controls">
+            <label>
+                <b>X</b>
+                <select id="xMetric">
+                    <option value="w_win" selected>Weighted Win %</option>
+                    <option value="w_chow">Weighted Chow Agreement %</option>
+                    <option value="raw_win">Raw Win %</option>
+                    <option value="raw_chow">Raw Chow Agreement %</option>
+                    <option value="gap_win">Strategic Gap (Win)</option>
+                    <option value="gap_chow">Strategic Gap (Chow)</option>
+                </select>
+            </label>
+            <label>
+                <b>Y</b>
+                <select id="yMetric">
+                    <option value="gap_win" selected>Strategic Gap (Win)</option>
+                    <option value="gap_chow">Strategic Gap (Chow)</option>
+                    <option value="w_win">Weighted Win %</option>
+                    <option value="w_chow">Weighted Chow Agreement %</option>
+                    <option value="raw_win">Raw Win %</option>
+                    <option value="raw_chow">Raw Chow Agreement %</option>
+                </select>
+            </label>
+            <label>
+                Weight
+                <select id="scheme">
+                    <option value="exp" selected>&alpha;^(k&minus;1)</option>
+                    <option value="invk">1/k</option>
+                    <option value="invw">1/W</option>
+                </select>
+            </label>
+            <label id="alphaWrap">
+                &alpha;
+                <input id="alpha" type="range" min="0.30" max="0.85" step="0.05" value="0.60" />
+                <span id="alphaVal" class="mono">0.60</span>
+            </label>
+            <span id="neffReadout" class="mono" title="Kish effective sample size across selected votes">(N_eff = 20.2)</span>
+        </div>
+
+        <div class="controls">
+            <label>
+                Topic
+                <select id="category">
+                    <option value="ALL">All (120)</option>
+                    <option value="TRANSPORTATION">Transportation (26)</option>
+                    <option value="HOUSING">Housing (24)</option>
+                    <option value="FINANCES">Finances (18)</option>
+                    <option value="GOVERNANCE">Governance (15)</option>
+                    <option value="CLIMATE">Climate (7)</option>
+                    <option value="POLICING">Policing (7)</option>
+                    <option value="PARKS">Parks (7)</option>
+                    <option value="CYCLING">Cycling (6)</option>
+                    <option value="SHELTERS">Shelters (5)</option>
+                    <option value="MISC">Misc (5)</option>
+                </select>
+            </label>
+            <label id="refLineWrap">
+                Line
+                <select id="refLine">
+                    <option value="chow" selected>Chow line</option>
+                    <option value="yx">y = x</option>
+                    <option value="none">None</option>
+                </select>
+            </label>
+            <label>
+                Color
+                <select id="colorMode">
+                    <option value="borough">District</option>
+                    <option value="chow" selected>Team Chow</option>
+                </select>
+            </label>
+            <label id="logXWrap" title="Plot &minus;log10(1 &minus; p) to spread high win/alignment rates">
+                <input id="logX" type="checkbox" />
+                &minus;log(1&minus;X)
+            </label>
+            <label id="logYWrap" title="Plot &minus;log10(1 &minus; p) to spread high win/alignment rates">
+                <input id="logY" type="checkbox" checked />
+                &minus;log(1&minus;Y)
+            </label>
+            <label>
+                <input id="showFormer" type="checkbox" />
+                Former (2)
+            </label>
+        </div>
+
+        <div class="plot-wrap">
+            <canvas id="plot"></canvas>
+            <div id="tooltip"></div>
+        </div>
+
+        <div class="plot-footer">
+            <div id="legendItems" class="legend"></div>
+            <span class="mono">Hover or tap a dot for all metrics</span>
+        </div>
+
+        <h2>Methodology</h2>
+
+        <h3>1. Flips to Overturn (<i>k</i>)</h3>
+        <p>
+	    On Toronto City Council, ties fail (<code>Yes &le; No</code> fails;
+	    <code>Yes &gt; No</code> passes), and attendance varies by item.
+	    For each motion <i>m</i> with <i>Y</i> Yes votes and <i>N</i> No
+	    votes, we define <i>k</i><sub><i>m</i></sub> as the minimum number
+	    of winning-side councillors who would have to flip their vote to
+	    reverse the outcome:
+        </p>
+        <ul>
+            <li><b>Pass (<i>Y</i> &gt; <i>N</i>):</b> <code>k = ceil((Y &minus; N) / 2)</code> &mdash; e.g., 14&ndash;12 or 13&ndash;11 gives <code>k = 1</code>; 16&ndash;10 gives <code>k = 3</code>; 20&ndash;6 gives <code>k = 7</code>; 26&ndash;0 gives <code>k = 13</code>.</li>
+            <li><b>Fail (<i>Y</i> &le; <i>N</i>):</b> <code>k = floor((N &minus; Y) / 2) + 1</code> &mdash; e.g., 13&ndash;13 or 12&ndash;13 gives <code>k = 1</code>; 9&ndash;16 gives <code>k = 4</code>.</li>
+        </ul>
+
+        <h3>2. Closeness Weighting and Choosing &alpha; = 0.60</h3>
+        <p>
+	    By default, each vote receives exponential weight <code>w_m =
+		    &alpha;^(k_m &minus; 1)</code>: a 1-flip cliffhanger gets
+	    weight <code>1</code>, and every additional vote of cushion
+	    multiplies the weight by &alpha;. (You can also switch to inverse
+	    margin <code>1/k</code> with unanimous votes zeroed, or inverse
+	    winning-bloc size <code>1/W</code>.)
+        </p>
+        <p>
+	    To balance focusing on tight votes against keeping enough effective
+	    sample size, we track Kish's Effective Sample Size:
+        </p>
+        <p class="formula">N_eff = (&Sigma; w_m)&sup2; / (&Sigma; w_m&sup2;)</p>
+        <p>
+            Across these 120 votes, only 2 landed at <code>k = 1</code> (both 13&ndash;11 protest/policing motions),
+            0 at <code>k = 2</code>, and 15 at <code>k = 3..5</code>. Setting <code>&alpha; = 0.50</code> puts 46.0%
+            of all weight on just those two 13&ndash;11 votes (<code>N_eff = 8.6</code>). Defaulting to
+            <code>&alpha; = 0.60</code> yields <code>N_eff = 20.2</code> effective votes, placing 63.9% of total
+            weight on the 17 contested votes (<code>k &le; 5</code>) while holding blowouts (<code>k &ge; 8</code>)
+            to 15.3%.
+        </p>
+
+        <h3>3. Metrics, Axes, and Reference Lines</h3>
+        <ul>
+            <li><b>Weighted Win % / Raw Win %:</b> Share of a councillor's cast (<code>Yes</code>/<code>No</code>) votes on the winning side, weighted by <code>w_m</code> versus unweighted. <code>Absent</code>, <code>Conflict of Interest</code>, <code>Vacant</code>, and <code>No vote recorded</code> (outside a councillor's term) are excluded from both numerator and denominator.</li>
+            <li><b>Weighted Chow % / Raw Chow %:</b> Same formula measuring agreement with Mayor Olivia Chow's vote. This differs from Win % only on the 2 of 120 motions where Chow voted on the losing side (<code>MM41.24</code> and <code>CC30.5, Motion 2</code>).</li>
+            <li><b>Strategic Gap:</b> Closeness-weighted rate (weights <code>w_m</code>) minus blowout-weighted rate (complementary weights <code>1 &minus; w_m</code>). Because blowouts have larger majorities than tight votes, most councillors have a negative gap; values closer to 0 indicate holding steady on tight votes, while large negative gaps indicate joining safe blowouts but splitting off when votes tighten.</li>
+            <li><b>&minus;log(1&minus;p) axes:</b> Plots <code>&minus;log10(1 &minus; p)</code> to spread out the dense 80%&ndash;99% cluster. Exact 100% values are continuity-capped at 99.5% (labeled <code>100%*</code>) so they remain finite.</li>
+            <li><b>Chow baseline:</b> Draws <code>(1 &minus; y) = (1 &minus; x)^&gamma;</code> anchored at (0%, 0%), Mayor Chow's point, and (100%, 100%) &mdash; a straight ray when both axes use <code>&minus;log(1&minus;p)</code> and a smooth curve on linear axes.</li>
+        </ul>
+
+        <h2>Data &amp; Attribution</h2>
+        <p>
+            Voting data is sourced from Matt Elliott's
+            <a href="https://www.councilscorecard.ca/">Toronto Council Scorecard</a> (City Hall Watcher).
+        </p>
+    </main>
+
+    <script>
+        const COUNCILLORS = [
+            { idx: 0, name: "Olivia Chow", short: "Chow", ward: "Mayor", district: "Mayor", former: false, mayor: true },
+            { idx: 1, name: "Vincent Crisanti", short: "Crisanti", ward: "Ward 1", district: "Etobicoke-York", former: false, mayor: false },
+            { idx: 2, name: "Stephen Holyday", short: "Holyday", ward: "Ward 2", district: "Etobicoke-York", former: false, mayor: false },
+            { idx: 3, name: "Amber Morley", short: "Morley", ward: "Ward 3", district: "Etobicoke-York", former: false, mayor: false },
+            { idx: 4, name: "Gord Perks", short: "Perks", ward: "Ward 4", district: "Toronto & East York", former: false, mayor: false },
+            { idx: 5, name: "Frances Nunziata", short: "Nunziata", ward: "Ward 5", district: "Etobicoke-York", former: false, mayor: false },
+            { idx: 6, name: "James Pasternak", short: "Pasternak", ward: "Ward 6", district: "North York", former: false, mayor: false },
+            { idx: 7, name: "Anthony Perruzza", short: "Perruzza", ward: "Ward 7", district: "Etobicoke-York", former: false, mayor: false },
+            { idx: 8, name: "Mike Colle", short: "Colle", ward: "Ward 8", district: "North York", former: false, mayor: false },
+            { idx: 9, name: "Alejandra Bravo", short: "Bravo", ward: "Ward 9", district: "Toronto & East York", former: false, mayor: false },
+            { idx: 10, name: "Ausma Malik", short: "Malik", ward: "Ward 10", district: "Toronto & East York", former: false, mayor: false },
+            { idx: 11, name: "Dianne Saxe", short: "Saxe", ward: "Ward 11", district: "Toronto & East York", former: false, mayor: false },
+            { idx: 12, name: "Josh Matlow", short: "Matlow", ward: "Ward 12", district: "Toronto & East York", former: false, mayor: false },
+            { idx: 13, name: "Chris Moise", short: "Moise", ward: "Ward 13", district: "Toronto & East York", former: false, mayor: false },
+            { idx: 14, name: "Paula Fletcher", short: "Fletcher", ward: "Ward 14", district: "Toronto & East York", former: false, mayor: false },
+            { idx: 15, name: "Rachel Chernos Lin", short: "Chernos Lin", ward: "Ward 15", district: "North York", former: false, mayor: false },
+            { idx: 16, name: "Jaye Robinson", short: "Robinson (F)", ward: "Ward 15 (Former)", district: "North York", former: true, mayor: false },
+            { idx: 17, name: "Jon Burnside", short: "Burnside", ward: "Ward 16", district: "North York", former: false, mayor: false },
+            { idx: 18, name: "Shelley Carroll", short: "Carroll", ward: "Ward 17", district: "North York", former: false, mayor: false },
+            { idx: 19, name: "Lily Cheng", short: "Cheng", ward: "Ward 18", district: "North York", former: false, mayor: false },
+            { idx: 20, name: "Brad Bradford", short: "Bradford", ward: "Ward 19", district: "Toronto & East York", former: false, mayor: false },
+            { idx: 21, name: "Parthi Kandavel", short: "Kandavel", ward: "Ward 20", district: "Scarborough", former: false, mayor: false },
+            { idx: 22, name: "Michael Thompson", short: "Thompson", ward: "Ward 21", district: "Scarborough", former: false, mayor: false },
+            { idx: 23, name: "Nick Mantas", short: "Mantas", ward: "Ward 22", district: "Scarborough", former: false, mayor: false },
+            { idx: 24, name: "Jamaal Myers", short: "Myers", ward: "Ward 23", district: "Scarborough", former: false, mayor: false },
+            { idx: 25, name: "Paul Ainslie", short: "Ainslie", ward: "Ward 24", district: "Scarborough", former: false, mayor: false },
+            { idx: 26, name: "Jennifer McKelvie", short: "McKelvie (F)", ward: "Ward 25 (Former)", district: "Scarborough", former: true, mayor: false },
+            { idx: 27, name: "Neethan Shan", short: "Shan", ward: "Ward 25", district: "Scarborough", former: false, mayor: false }
+        ];
+
+        const RAW_ISSUES = [
+            ["FINANCES",1,"YNYYYYYNNYYYYYYYRYYYYYYNYYRY"],["GOVERNANCE",1,"YYYYYYYYYYYYYYYYRYYYYYYYYYRY"],["GOVERNANCE",1,"YYNYYYYYYYYYYYYYRYYYYYYYYYRY"],["GOVERNANCE",1,"YYNYYYAYYYYYYYAARYYYYYYYAYRY"],["HOUSING",1,"YYYYYYYYYYYYYYYYRYYYYYYYYYRY"],["TRANSPORTATION",1,"YNNYYNNANYYYYYYARYYYANYAYYRY"],["CLIMATE",1,"YYNYYYYAYYYYYYAYRYYYYYYYYYRY"],["GOVERNANCE",1,"YYNYYYYYYYYYYYYNRNYNYYYYYYRY"],["TRANSPORTATION",1,"YYNYYYAYYYYAYYYYRYYYNNYNYYRY"],["GOVERNANCE",0,"YNNYNNNNNNYYYNYNRNNYYYANNNRN"],
+            ["CLIMATE",1,"YYNYYYAYYYYYYAYYRYYYYYYYYYRY"],["PARKS",1,"YNNYYYNYYYYYYYYYRYAYYNNYYYRY"],["GOVERNANCE",1,"YYNYAYYAYYAYYYAYRYANYYNYYYRY"],["GOVERNANCE",1,"YANYYNYYYYYYYYYYRYAYYNAAYYRY"],["TRANSPORTATION",1,"YYNYNYYYCAYNYYYYRAYYYYNYYYRY"],["GOVERNANCE",1,"YNNYYNNYNYYYNNYYRNYYYNYYYYRY"],["PARKS",1,"YYNYYYNYAYYYYYYYRNYYNYNAYYRY"],["PARKS",1,"YNNYYYNYYYYYYYYYRYYYNYNYYYRY"],["GOVERNANCE",1,"YYNYYYYYAYYYAYYYRNYYNYYYYYRY"],["FINANCES",1,"YNNYAYNNYYYYYYYYRYYANYYYYYRY"],
+            ["FINANCES",1,"YNNYAYYYYYYYYYYYRYYYYYYYYYRY"],["TRANSPORTATION",1,"YNNYAYYYCYYYYYYYRNYAYYYYYYRY"],["TRANSPORTATION",1,"YNNYAYNYAYYYYYYYRYYYYYYYYYRY"],["FINANCES",1,"YYNYAYYYYYYYYYYYRNYYYYYYYYRY"],["TRANSPORTATION",1,"YYNYAYYYCYYYYYYYRYYYYYYYYYRY"],["SHELTERS",1,"YNNYAYNNYYYYYYYYRYYYNYYYYYRY"],["FINANCES",1,"YNYYANNNYYYYYYYYRYYYNYYYYYRY"],["FINANCES",1,"YNNYYYNAYYYYYYYNRNANNYYYYYRY"],["CLIMATE",1,"YNNYYYYYYYYYYYYYRYAYNYYYYYRY"],["TRANSPORTATION",1,"YYNYYYYYCYYYYYYYRYAYYYYAYYRY"],
+            ["HOUSING",1,"YYNYYYYYYYYYYYYYRYYYYYYYYYRY"],["GOVERNANCE",1,"YNNYYYAYAYYYYAYYRNAANAAYYYRY"],["HOUSING",1,"YNNNYYNYYYYYYYYYRYNNNNYNYYRN"],["HOUSING",1,"YYNYYYYYYYYYYYYYRYAYYYAYYYRY"],["TRANSPORTATION",1,"YNYYYYYNNYYYYYYYRYAYYYNYYYRY"],["TRANSPORTATION",1,"YANYYYNYYYYYYYYYRYYANYYYYARY"],["POLICING",1,"YYNYYYYYAYYYYYYYRYYYYYYAYYRY"],["TRANSPORTATION",1,"YYYYYYAYYYYYYYYYRYYYNYYYYYRY"],["TRANSPORTATION",1,"YNNYYNANYYYYYYYYRYYYNYYYYYRY"],["SHELTERS",1,"YNNYYNNYYYYYYYYYRYYNNNYYYYVR"],
+            ["HOUSING",1,"YYNYYYYYNYYYYYYYRNYYYNAYYYVR"],["TRANSPORTATION",1,"YNNYYYNYCYYYYYYYRNYCNYYYYYVR"],["TRANSPORTATION",1,"YYNYYYNYCYYYYYYYRYYCNYYYYYVR"],["TRANSPORTATION",1,"YNNYYYNNCYYYYYYYRNYCNYYYYYVR"],["TRANSPORTATION",1,"YNNAYYNYYYYYYYYYRNAYNAYYAYVR"],["HOUSING",1,"YNNYYYNNYYYYNAYYRYYYYNNYYYVR"],["POLICING",1,"YYYNNYYYYNNYNNNYRYYYYYYYNNVR"],["POLICING",0,"YNNNYNNNNYYNYYYNRNNNNYNANNVR"],["PARKS",1,"YNYYYYYYNYYYYYYYRYAYYYYYAYVR"],["HOUSING",1,"YYNYYYYYYYYNAYAYRYAYAYAYYYAR"],
+            ["HOUSING",1,"YNYYYYYYYYYYYYYYRYYYNYYYAYAR"],["GOVERNANCE",1,"YYYYYYYYYYYYYYYYRYYYYYYCCYAR"],["TRANSPORTATION",1,"YYNYYAYYCYYAYYYYRYYYAYYAYYAR"],["TRANSPORTATION",1,"YANYYYNYYYYYYYYYRNYNNYYCCYAR"],["FINANCES",1,"YANYYYNNYYYAYYYYRNYYNYYYYYYR"],["FINANCES",1,"YANYYYNYYYYYYYYYRYYYNYNCYYYR"],["FINANCES",1,"YANYYYNYYYYYYYYYRYYYNYYYYYYR"],["TRANSPORTATION",1,"YANYYYYYCYYYYYYYRYYYYYYYYYNR"],["HOUSING",1,"YNNYYYANYYYAYYYYRNYYANYYYYYR"],["HOUSING",1,"YNNYYYANYYYYYYYYRNYNANYYYNNR"],
+            ["TRANSPORTATION",1,"YYNYYYYYYYYYYYYYRYAYNAYCYYYR"],["HOUSING",1,"YYNYYYYYYYYYYYYYRNAYNYYYYYYR"],["HOUSING",1,"YYNYYYYYYYYYYYYYRNAYNYYYYYYR"],["CYCLING",1,"YNNYYYNNYYYYYYYYRNYNNYYYYYYR"],["HOUSING",1,"YYNYYYYYYYYYYYYYRYYYYYYYYYYR"],["CYCLING",1,"YNNYYYNNYYYYYYYYRAYYNYYNYYAR"],["CYCLING",1,"YNNYYYYYYYYYYYYYRYYYNYYNYYAR"],["HOUSING",1,"YYNYYNYNAAYYYYYNRNYNYYANYAAR"],["HOUSING",1,"YANYYYYYYYYYYYYYRYYYYYYAYYYR"],["FINANCES",1,"YYNYYYYYYYYYYYYYRNYYNYANYYYR"],
+            ["HOUSING",1,"YNNYYYYYYYYYYYYRVNYANYANYYYR"],["GOVERNANCE",1,"YNNYYYNYYYYYYYYRVNYYNNYNYYNR"],["GOVERNANCE",1,"YYNYYYYYYYYYYYYRVYYYYYAYYYYR"],["CLIMATE",1,"YYNYYYYYNYYYYYYRVYYYNYYYYYYR"],["TRANSPORTATION",1,"YANYYYYYYYYYYYYRVNYAYYYYAYYR"],["TRANSPORTATION",1,"YYYYYYYYYYYNYYYRVYAYYYYYYYYR"],["SHELTERS",1,"YANYYYYYYYYYYYYRVYYYNYYAYYYR"],["GOVERNANCE",1,"YNNYYYYNYYYYYYYRVYYYNYYNYANR"],["CYCLING",1,"YNNYYYYNYYYYYYYRVYYYNAANYAYR"],["CYCLING",1,"YNNYYNYYAYYYYYYRVYYYNAAYYAYR"],
+            ["MISC",1,"YNNYYNAAYYYYYYYRVNYYNNYYYYYR"],["HOUSING",1,"YYNYYYYYYYYYYYYRVYYYYYYYYYYR"],["HOUSING",1,"YYNYYYYAYYYYYYYRVYYYYYYYYYAR"],["CYCLING",1,"YANYYYYYYYYYYYYRVYAYAYAYYYYR"],["POLICING",1,"YNNYYNNYNYYNYYYRVNYNNYANYYNR"],["HOUSING",1,"YNNYYYYNYYYYYYYRVYYYYYAYYYYR"],["HOUSING",1,"YNNYYYNYYYYYYYYRVYANYNYAYYYR"],["FINANCES",1,"YNNYYYNYYYYYYYYRANYYNAYYYYAR"],["TRANSPORTATION",1,"YAYAYYANAYYYYYYRAYYYYYYYYYYR"],["PARKS",1,"YNNYYNNYYYYYYYYRAYYYYYYYYYAR"],
+            ["HOUSING",1,"YYNYYYAYYYYYYYARAYYAYYYYYYYR"],["MISC",1,"YANYYYNYYYYYYYYRNNYYNYYYYYAR"],["POLICING",1,"YYYYNYYYYNNYNYNRYYYYYYYYYYYR"],["FINANCES",1,"YNNYYYNNYYYYYYYRNNYYNYYNYYYR"],["SHELTERS",1,"YNNYYYYNAYYYYYYRYYYYYYYNYYYR"],["POLICING",1,"YYNNNYYYYNNYYNNRAYANYNYYNNYR"],["PARKS",1,"YANYNYYYNYYYYYYRYAYYYYYYYYYR"],["FINANCES",1,"YANYYYYYYYYYYYYRYYYYYYYYYYYR"],["TRANSPORTATION",1,"YYNYYYYYYYYYYYARYNYYNYYNYYYR"],["MISC",1,"YYYNYYYYYNNNNAARAYYNYYYYYYYR"],
+            ["CLIMATE",1,"YNNYYYYYNYYYYAARANYYYYYYYYYR"],["HOUSING",1,"YYNYYYYYAYYYYYYRANYYYYYYYYYR"],["MISC",1,"YANYYYAAYYYYYYYRNYYYYYAYYAYR"],["MISC",1,"YANYYYAAYYYYYYYRNYYYNNAYYAYR"],["GOVERNANCE",1,"YYYYYYYAYYYYYYYRYAYYYYYYYYYR"],["TRANSPORTATION",1,"YYNYYYYNYYYYYYYRAYYYYRANYYYR"],["HOUSING",1,"YNNYYNNYYYYYYYYRNNYYNRNNYYYR"],["TRANSPORTATION",1,"YYYYYYYYNYYYYAYRANYYARAYYAYR"],["POLICING",1,"YYYYYYYYYYYYYYYRAYYYYRAYYYYR"],["SHELTERS",1,"YYNYYYYYYYYYYYYRYYYYYRAYYAYR"],
+            ["CLIMATE",1,"YYNYYYYYYYYYYYYRYYYYNRACYYYR"],["TRANSPORTATION",1,"YYNYYNYYYYYYYYYRNYNNNRACYYNR"],["HOUSING",1,"YNNYYYYYYYYYYYYRYAYYYRAYYYYR"],["FINANCES",1,"YANYYYNYYYYYYYYRNAYYYRYYYYYR"],["FINANCES",1,"YANYYYYNYYYYYYNRYAYNYRYYYYYR"],["FINANCES",1,"YANYYYNNYYYYYYYRYAYYNRYYYYYR"],["FINANCES",1,"YANYYNNNYYYYYYYRNAYNNRYYYYYR"],["FINANCES",1,"YANYYYNNYYYYYYYRNAYYNRYNYYYR"],["PARKS",1,"YNNYYNNYYYYYYYYRYYYYYRYYYYYR"],["CLIMATE",1,"YNNYYNYYYYYYYYYRYYYYNRANNYYR"]
+        ];
+
+        const METRIC_META = {
+            w_win:    { label: "Closeness-Weighted Win %", isGap: false, usesChow: false },
+            w_chow:   { label: "Closeness-Weighted Chow %", isGap: false, usesChow: true },
+            raw_win:  { label: "Raw Win %", isGap: false, usesChow: false },
+            raw_chow: { label: "Raw Chow %", isGap: false, usesChow: true },
+            gap_win:  { label: "Strategic Gap: Close − Blowout Win% (pp)", isGap: true, usesChow: false },
+            gap_chow: { label: "Strategic Gap: Close − Blowout Chow% (pp)", isGap: true, usesChow: true }
+        };
+
+        const ISSUES = RAW_ISSUES.map(([cat, pass, votes]) => {
+            let y = 0, n = 0;
+            for (let i = 0; i < votes.length; i++) {
+                if (votes[i] === "Y") y++;
+                else if (votes[i] === "N") n++;
+            }
+            const k = pass ? Math.ceil((y - n) / 2) : Math.floor((n - y) / 2) + 1;
+            const winVote = pass ? "Y" : "N";
+            const winCount = pass ? y : n;
+            return { cat, pass, votes, y, n, k, winVote, winCount, chowVote: votes[0] };
+        });
+
+        const canvas = document.getElementById("plot");
+        const ctx = canvas.getContext("2d");
+        const tooltip = document.getElementById("tooltip");
+        const legendEl = document.getElementById("legendItems");
+        const xMetricEl = document.getElementById("xMetric");
+        const yMetricEl = document.getElementById("yMetric");
+        const schemeEl = document.getElementById("scheme");
+        const alphaEl = document.getElementById("alpha");
+        const alphaWrap = document.getElementById("alphaWrap");
+        const alphaVal = document.getElementById("alphaVal");
+        const neffReadout = document.getElementById("neffReadout");
+        const categoryEl = document.getElementById("category");
+        const refLineEl = document.getElementById("refLine");
+        const refLineWrap = document.getElementById("refLineWrap");
+        const colorModeEl = document.getElementById("colorMode");
+        const logXEl = document.getElementById("logX");
+        const logYEl = document.getElementById("logY");
+        const logXWrap = document.getElementById("logXWrap");
+        const logYWrap = document.getElementById("logYWrap");
+        const showFormerEl = document.getElementById("showFormer");
+
+        const PAL = {
+            fg: "#111111",
+            muted: "#4b5563",
+            grid: "#e5e7eb",
+            axis: "#6b7280",
+            bgDot: "#ffffff",
+            mayor: "#d97706",
+            c1: "#0369a1",
+            c2: "#047857",
+            c3: "#7c3aed",
+            c4: "#be123c"
+        };
+
+        let plottedPoints = [];
+        let hoveredIdx = -1;
+
+        function computeWeight(iss, scheme, alpha) {
+            if (scheme === "exp") return Math.pow(alpha, iss.k - 1);
+            if (scheme === "invk") return iss.n === 0 || iss.y === 0 ? 0 : 1 / iss.k;
+            return 13 / iss.winCount;
+        }
+
+        function computeBlowoutWeight(iss, w, scheme) {
+            if (scheme === "invw") return Math.max(0, 1 - (w - 0.5) * 2);
+            return Math.max(0, 1 - w);
+        }
+
+        function computeData() {
+            const scheme = schemeEl.value;
+            const alpha = parseFloat(alphaEl.value);
+            const cat = categoryEl.value;
+            const includeFormer = showFormerEl.checked;
+
+            alphaWrap.style.opacity = scheme === "exp" ? "1" : "0.4";
+            alphaEl.disabled = scheme !== "exp";
+            alphaVal.textContent = alpha.toFixed(2);
+
+            const subset = cat === "ALL" ? ISSUES : ISSUES.filter(d => d.cat === cat);
+
+            let sumW = 0, sumW2 = 0;
+            for (const iss of subset) {
+                const w = computeWeight(iss, scheme, alpha);
+                sumW += w;
+                sumW2 += w * w;
+            }
+            const nEff = sumW2 > 0 ? (sumW * sumW) / sumW2 : 0;
+            neffReadout.textContent = `(N_eff = ${nEff.toFixed(1)})`;
+
+            const rows = [];
+            for (const c of COUNCILLORS) {
+                if (c.former && !includeFormer) continue;
+                let wWinN = 0, wChowN = 0, wDen = 0;
+                let bWinN = 0, bChowN = 0, bDen = 0;
+                let cast = 0, wins = 0, chows = 0;
+
+                for (const iss of subset) {
+                    const v = iss.votes[c.idx];
+                    if (v !== "Y" && v !== "N") continue;
+                    cast++;
+                    const won = v === iss.winVote ? 1 : 0;
+                    const withChow = v === iss.chowVote ? 1 : 0;
+                    wins += won;
+                    chows += withChow;
+                    const w = computeWeight(iss, scheme, alpha);
+                    const bw = computeBlowoutWeight(iss, w, scheme);
+                    wWinN += w * won;
+                    wChowN += w * withChow;
+                    wDen += w;
+                    bWinN += bw * won;
+                    bChowN += bw * withChow;
+                    bDen += bw;
+                }
+                if (cast === 0 || wDen === 0) continue;
+
+                const raw_win = wins / cast;
+                const raw_chow = chows / cast;
+                const w_win = wWinN / wDen;
+                const w_chow = wChowN / wDen;
+                const b_win = bDen > 0 ? bWinN / bDen : raw_win;
+                const b_chow = bDen > 0 ? bChowN / bDen : raw_chow;
+
+                let tcMatch = 0, tcTot = 0;
+                for (const iss of ISSUES) {
+                    const v = iss.votes[c.idx];
+                    if (v === "Y" || v === "N") {
+                        tcTot++;
+                        if (v === iss.chowVote) tcMatch++;
+                    }
+                }
+
+                rows.push({
+                    ...c,
+                    cast,
+                    fullTeamChow: tcMatch / tcTot,
+                    w_win,
+                    w_chow,
+                    raw_win,
+                    raw_chow,
+                    b_win,
+                    b_chow,
+                    gap_win: w_win - b_win,
+                    gap_chow: w_chow - b_chow
+                });
+            }
+            return rows;
+        }
+
+        function renderLegend(colorMode) {
+            const items = colorMode === "borough"
+                ? [
+                    [PAL.mayor, "Mayor"],
+                    [PAL.c1, "Toronto & East York"],
+                    [PAL.c3, "North York"],
+                    [PAL.c2, "Scarborough"],
+                    [PAL.c4, "Etobicoke-York"]
+                ]
+                : [
+                    [PAL.mayor, "Mayor Chow"],
+                    [PAL.c1, "≥90% Team Chow"],
+                    [PAL.c3, "70–89% Swing"],
+                    [PAL.c4, "<70% Opposition"]
+                ];
+            legendEl.innerHTML = items.map(([col, lbl]) =>
+                `<span class="legend-item"><span class="legend-dot" style="background:${col}"></span>${lbl}</span>`
+            ).join("");
+        }
+
+        function dotColor(d, colorMode) {
+            if (d.mayor) return PAL.mayor;
+            if (colorMode === "borough") {
+                if (d.district === "Toronto & East York") return PAL.c1;
+                if (d.district === "North York") return PAL.c3;
+                if (d.district === "Scarborough") return PAL.c2;
+                return PAL.c4;
+            }
+            if (d.fullTeamChow >= 0.90) return PAL.c1;
+            if (d.fullTeamChow >= 0.70) return PAL.c3;
+            return PAL.c4;
+        }
+
+        // Continuity cap for p = 100% (~half-vote out of 120: 1 - 0.005 = 99.5%)
+        const MIN_LOSS = 0.005;
+        const LOG_LOSS_TICKS = [0.0, 0.20, 0.40, 0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.93, 0.95, 0.97, 0.98, 0.99, 0.995];
+
+        function negLogLoss(p) {
+            const loss = Math.max(MIN_LOSS, 1 - Math.max(0, p));
+            return -Math.log10(loss);
+        }
+
+        function invNegLogLoss(u) {
+            return 1 - Math.pow(10, -u);
+        }
+
+        function axisBounds(vals, isGap, useLog) {
+            if (useLog) {
+                const uVals = vals.map(negLogLoss);
+                const uLo = Math.max(0, Math.min(...uVals) - 0.06);
+                const uHi = Math.max(...uVals) + 0.10;
+                return [uLo, uHi, invNegLogLoss(uLo), invNegLogLoss(uHi)];
+            }
+            let lo = Math.min(...vals), hi = Math.max(...vals);
+            if (isGap) {
+                lo = Math.floor((lo - 0.04) * 20) / 20;
+                hi = Math.ceil((Math.max(hi, 0.01) + 0.04) * 20) / 20;
+                if (hi - lo < 0.20) { lo -= 0.05; hi += 0.05; }
+            } else {
+                lo = Math.max(0, Math.floor((lo - 0.05) * 10) / 10);
+                hi = Math.min(1.03, Math.ceil((hi + 0.03) * 20) / 20);
+                if (hi - lo < 0.20) lo = Math.max(0, hi - 0.25);
+            }
+            return [lo, hi, lo, hi];
+        }
+
+        function fmtTick(v, isGap) {
+            if (isGap) {
+                if (Math.abs(v) < 1e-6) return "0";
+                return `${v > 0 ? "+" : ""}${Math.round(v * 100)}pp`;
+            }
+            if (v >= 0.994) return "100%*";
+            return `${Math.round(v * 100)}%`;
+        }
+
+        function draw() {
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return;
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.round(rect.width * dpr);
+            canvas.height = Math.round(rect.height * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            const W = rect.width, H = rect.height;
+            const padL = 56, padR = 24, padT = 16, padB = 38;
+            const pw = W - padL - padR, ph = H - padT - padB;
+
+            const xKey = xMetricEl.value;
+            const yKey = yMetricEl.value;
+            const xMeta = METRIC_META[xKey];
+            const yMeta = METRIC_META[yKey];
+            const colorMode = colorModeEl.value;
+
+            logXEl.disabled = xMeta.isGap;
+            logYEl.disabled = yMeta.isGap;
+            logXWrap.style.opacity = xMeta.isGap ? "0.4" : "1";
+            logYWrap.style.opacity = yMeta.isGap ? "0.4" : "1";
+            const anyGap = xMeta.isGap || yMeta.isGap;
+            refLineEl.disabled = anyGap;
+            refLineWrap.style.opacity = anyGap ? "0.4" : "1";
+            const useLogX = logXEl.checked && !xMeta.isGap;
+            const useLogY = logYEl.checked && !yMeta.isGap;
+
+            const tx = v => useLogX ? negLogLoss(v) : v;
+            const ty = v => useLogY ? negLogLoss(v) : v;
+
+            const rows = computeData();
+            renderLegend(colorMode);
+            ctx.clearRect(0, 0, W, H);
+            if (!rows.length) return;
+
+            const [xMin, xMax, xRawMin, xRawMax] = axisBounds(rows.map(r => r[xKey]), xMeta.isGap, useLogX);
+            const [yMin, yMax] = axisBounds(rows.map(r => r[yKey]), yMeta.isGap, useLogY);
+
+            const sx = rawV => padL + ((tx(rawV) - xMin) / (xMax - xMin)) * pw;
+            const sy = rawV => padT + (1 - (ty(rawV) - yMin) / (yMax - yMin)) * ph;
+
+            // Gridlines & ticks
+            ctx.font = "11px ui-sans-serif, system-ui, -apple-system, sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            if (useLogX) {
+                let lastPx = -999;
+                for (const xv of LOG_LOSS_TICKS) {
+                    const px = sx(xv);
+                    if (px < padL - 1 || px > padL + pw + 1) continue;
+                    ctx.strokeStyle = PAL.grid;
+                    ctx.lineWidth = 1;
+                    ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, padT + ph); ctx.stroke();
+                    if (px - lastPx >= 36) {
+                        ctx.fillStyle = PAL.muted;
+                        ctx.fillText(fmtTick(xv, false), px, padT + ph + 6);
+                        lastPx = px;
+                    }
+                }
+            } else {
+                const xStep = (xMax - xMin) > 0.55 ? 0.10 : 0.05;
+                for (let xv = Math.ceil(xMin / xStep) * xStep; xv <= xMax + 1e-6; xv += xStep) {
+                    if (!xMeta.isGap && xv > 1.001) continue;
+                    const px = sx(xv);
+                    const isZero = xMeta.isGap && Math.abs(xv) < 1e-6;
+                    ctx.strokeStyle = isZero ? PAL.axis : PAL.grid;
+                    ctx.lineWidth = isZero ? 1.2 : 1;
+                    ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, padT + ph); ctx.stroke();
+                    ctx.fillStyle = PAL.muted;
+                    ctx.fillText(fmtTick(xv, xMeta.isGap), px, padT + ph + 6);
+                }
+            }
+
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            if (useLogY) {
+                let lastPy = 9999;
+                for (const yv of LOG_LOSS_TICKS) {
+                    const py = sy(yv);
+                    if (py < padT - 1 || py > padT + ph + 1) continue;
+                    ctx.strokeStyle = PAL.grid;
+                    ctx.lineWidth = 1;
+                    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(padL + pw, py); ctx.stroke();
+                    if (lastPy - py >= 18) {
+                        ctx.fillStyle = PAL.muted;
+                        ctx.fillText(fmtTick(yv, false), padL - 7, py);
+                        lastPy = py;
+                    }
+                }
+            } else {
+                const yStep = (yMax - yMin) > 0.45 ? 0.10 : 0.05;
+                for (let yv = Math.ceil(yMin / yStep) * yStep; yv <= yMax + 1e-6; yv += yStep) {
+                    if (!yMeta.isGap && yv > 1.001) continue;
+                    const py = sy(yv);
+                    const isZero = yMeta.isGap && Math.abs(yv) < 1e-6;
+                    ctx.strokeStyle = isZero ? PAL.axis : PAL.grid;
+                    ctx.lineWidth = isZero ? 1.2 : 1;
+                    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(padL + pw, py); ctx.stroke();
+                    ctx.fillStyle = PAL.muted;
+                    ctx.fillText(fmtTick(yv, yMeta.isGap), padL - 7, py);
+                }
+            }
+
+            // Plot border
+            ctx.strokeStyle = "#d1d5db";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(padL, padT, pw, ph);
+
+            // Clip inside plot area for reference lines
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(padL, padT, pw, ph);
+            ctx.clip();
+
+            const refMode = refLineEl.value;
+            const chowRow = rows.find(r => r.mayor);
+            let refLabelSpec = null;
+            if (!anyGap && refMode !== "none") {
+                let gamma = 1;
+                let lineLabel = "y = x";
+                let canDraw = true;
+                if (refMode === "chow") {
+                    if (chowRow) {
+                        const uChow = negLogLoss(chowRow[xKey]);
+                        const vChow = negLogLoss(chowRow[yKey]);
+                        if (uChow > 0.02) {
+                            gamma = vChow / uChow;
+                            lineLabel = "Chow baseline";
+                        } else {
+                            canDraw = false;
+                        }
+                    } else {
+                        canDraw = false;
+                    }
+                }
+                if (canDraw) {
+                    ctx.setLineDash([5, 4]);
+                    ctx.strokeStyle = PAL.axis;
+                    ctx.lineWidth = 1.25;
+                    ctx.beginPath();
+                    const N_STEPS = 90;
+                    for (let i = 0; i <= N_STEPS; i++) {
+                        const frac = i / N_STEPS;
+                        const xv = useLogX
+                            ? invNegLogLoss(xMin + frac * (xMax - xMin))
+                            : Math.min(0.995, Math.max(0, xRawMin + frac * (xRawMax - xRawMin)));
+                        const yv = refMode === "yx" ? xv : invNegLogLoss(gamma * negLogLoss(xv));
+                        const px = sx(xv), py = sy(yv);
+                        if (i === 0) ctx.moveTo(px, py);
+                        else ctx.lineTo(px, py);
+                    }
+                    ctx.stroke();
+
+                    refLabelSpec = { lineLabel, refMode, gamma };
+                }
+            }
+
+            // Council mean crosshairs (exclude Chow's tautological 100% self-match on Chow metrics)
+            const meanRowsX = rows.filter(r => !r.former && !(xMeta.usesChow && r.mayor));
+            const meanRowsY = rows.filter(r => !r.former && !(yMeta.usesChow && r.mayor));
+            const meanX = meanRowsX.reduce((s, r) => s + r[xKey], 0) / meanRowsX.length;
+            const meanY = meanRowsY.reduce((s, r) => s + r[yKey], 0) / meanRowsY.length;
+
+            ctx.setLineDash([3, 4]);
+            ctx.strokeStyle = anyGap ? PAL.axis : "#d1d5db";
+            ctx.lineWidth = 1.1;
+            ctx.beginPath(); ctx.moveTo(sx(meanX), padT); ctx.lineTo(sx(meanX), padT + ph); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(padL, sy(meanY)); ctx.lineTo(padL + pw, sy(meanY)); ctx.stroke();
+            ctx.restore();
+
+            // Axis titles
+            ctx.fillStyle = PAL.fg;
+            ctx.font = "600 12px ui-sans-serif, system-ui, -apple-system, sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "bottom";
+            ctx.fillText(`${xMeta.label}${useLogX ? " [−log(1−p)]" : ""} →`, padL + pw / 2, H - 3);
+
+            ctx.save();
+            ctx.translate(12, padT + ph / 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            ctx.fillText(`${yMeta.label}${useLogY ? " [−log(1−p)]" : ""} →`, 0, 0);
+            ctx.restore();
+
+            plottedPoints = rows.map(r => ({
+                ...r,
+                px: sx(r[xKey]),
+                py: sy(r[yKey]),
+                color: dotColor(r, colorMode),
+                r: r.mayor ? 6.5 : (r.former ? 4.8 : 5.5)
+            }));
+
+            // Greedy non-overlapping label placement
+            ctx.font = "11px ui-sans-serif, system-ui, -apple-system, sans-serif";
+            const boxes = [];
+
+            // Place reference-line label in a dot-free spot and reserve its box before councillor labels
+            if (refLabelSpec) {
+                const { lineLabel, refMode: rm, gamma } = refLabelSpec;
+                const wLbl = ctx.measureText(lineLabel).width;
+                const hLbl = 12;
+                const fracs = [0.76, 0.38, 0.22, 0.56];
+                for (const frac of fracs) {
+                    const lx = useLogX
+                        ? invNegLogLoss(xMin + frac * (xMax - xMin))
+                        : xRawMin + frac * (xRawMax - xRawMin);
+                    const ly = rm === "yx" ? lx : invNegLogLoss(gamma * negLogLoss(lx));
+                    const bx = sx(lx) + 6, by = sy(ly) + 4;
+                    if (bx < padL + 4 || bx + wLbl > padL + pw - 4 || by < padT + 6 || by + hLbl > padT + ph - 6) continue;
+                    const hitPoint = plottedPoints.some(o => bx < o.px + 10 && bx + wLbl > o.px - 10 && by < o.py + 10 && by + hLbl > o.py - 10);
+                    if (!hitPoint) {
+                        ctx.fillStyle = PAL.muted;
+                        ctx.textAlign = "left";
+                        ctx.textBaseline = "top";
+                        ctx.fillText(lineLabel, bx, by);
+                        boxes.push({ x: bx, y: by, w: wLbl, h: hLbl });
+                        break;
+                    }
+                }
+            }
+            const priority = p => {
+                if (p.idx === hoveredIdx) return 100;
+                if (p.mayor) return 90;
+                if (["Cheng", "Kandavel", "Perruzza", "Thompson", "Carroll", "Colle", "Bradford", "Holyday", "Matlow", "Nunziata", "Pasternak", "Burnside", "Saxe", "Myers"].includes(p.short)) return 70;
+                return 30;
+            };
+            const sortedForLabels = [...plottedPoints].sort((a, b) => priority(b) - priority(a));
+            const labelsToDraw = [];
+
+            for (const p of sortedForLabels) {
+                const wText = ctx.measureText(p.short).width;
+                const hText = 12;
+                const candidates = p.px > padL + pw - 80
+                    ? [[-wText - 8, -6], [-wText - 8, -17], [-wText - 8, 6], [-wText / 2, -18], [-wText / 2, 9]]
+                    : [[8, -6], [8, 6], [-wText - 8, -6], [-wText / 2, -17], [-wText / 2, 9], [8, -17], [-wText - 8, 6]];
+                let chosen = null;
+                for (const [dx, dy] of candidates) {
+                    const bx = p.px + dx, by = p.py + dy;
+                    if (bx < padL + 2 || bx + wText > padL + pw - 2 || by < padT + 2 || by + hText > padT + ph - 2) continue;
+                    const hitPoint = plottedPoints.some(o => o.idx !== p.idx && bx < o.px + 6 && bx + wText > o.px - 6 && by < o.py + 6 && by + hText > o.py - 6);
+                    if (hitPoint) continue;
+                    const hitBox = boxes.some(b => !(bx + wText + 3 < b.x || bx - 3 > b.x + b.w || by + hText + 1 < b.y || by - 1 > b.y + b.h));
+                    if (!hitBox) { chosen = { x: bx, y: by, w: wText, h: hText }; break; }
+                }
+                if (chosen) {
+                    boxes.push(chosen);
+                    labelsToDraw.push({ p, x: chosen.x, y: chosen.y + hText / 2 });
+                }
+            }
+
+            for (const p of plottedPoints) {
+                ctx.beginPath();
+                ctx.arc(p.px, p.py, p.idx === hoveredIdx ? p.r + 2.2 : p.r, 0, Math.PI * 2);
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.former ? 0.65 : 0.95;
+                ctx.fill();
+                ctx.globalAlpha = 1;
+                ctx.lineWidth = p.idx === hoveredIdx ? 2.2 : 1.4;
+                ctx.strokeStyle = p.idx === hoveredIdx ? PAL.fg : PAL.bgDot;
+                ctx.stroke();
+            }
+
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            for (const item of labelsToDraw) {
+                ctx.fillStyle = item.p.idx === hoveredIdx ? PAL.fg : "#374151";
+                ctx.font = item.p.mayor || item.p.idx === hoveredIdx
+                    ? "600 11.5px ui-sans-serif, system-ui, -apple-system, sans-serif"
+                    : "11px ui-sans-serif, system-ui, -apple-system, sans-serif";
+                ctx.fillText(item.p.short, item.x, item.y);
+            }
+        }
+
+        function updateHover(e) {
+            const rect = canvas.getBoundingClientRect();
+            const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+            let best = null, bestDist = 18 * 18;
+            for (const p of plottedPoints) {
+                const d2 = (p.px - mx) ** 2 + (p.py - my) ** 2;
+                if (d2 < bestDist) { bestDist = d2; best = p; }
+            }
+            const nextIdx = best ? best.idx : -1;
+            if (nextIdx !== hoveredIdx) {
+                hoveredIdx = nextIdx;
+                draw();
+            }
+            if (!best) {
+                tooltip.style.display = "none";
+                return;
+            }
+            const sign = v => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)} pp`;
+            tooltip.innerHTML = `
+                <div class="tt-name">${best.name} <span style="font-weight:normal;color:#555">&middot; ${best.ward}</span></div>
+                <div class="tt-sub">${best.district} &middot; ${best.cast} votes cast</div>
+                <div class="tt-grid">
+                    <span class="tt-lbl">Weighted Win %:</span><span class="tt-val mono"><b>${(best.w_win * 100).toFixed(1)}%</b></span>
+                    <span class="tt-lbl">Raw Win %:</span><span class="tt-val mono">${(best.raw_win * 100).toFixed(1)}%</span>
+                    <span class="tt-lbl">Strategic Gap (Win):</span><span class="tt-val mono">${sign(best.gap_win)}</span>
+                    <span class="tt-lbl">Weighted Chow %:</span><span class="tt-val mono"><b>${(best.w_chow * 100).toFixed(1)}%</b></span>
+                    <span class="tt-lbl">Raw Chow %:</span><span class="tt-val mono">${(best.raw_chow * 100).toFixed(1)}%</span>
+                    <span class="tt-lbl">Strategic Gap (Chow):</span><span class="tt-val mono">${sign(best.gap_chow)}</span>
+                </div>
+            `;
+            tooltip.style.display = "block";
+            const tw = tooltip.offsetWidth || 230, th = tooltip.offsetHeight || 140;
+            let tx = best.px + 12, ty = best.py - th / 2;
+            if (tx + tw > rect.width - 6) tx = best.px - tw - 12;
+            if (tx < 4) tx = 4;
+            if (ty < 4) ty = 4;
+            if (ty + th > rect.height - 4) ty = rect.height - th - 4;
+            tooltip.style.left = `${tx}px`;
+            tooltip.style.top = `${ty}px`;
+        }
+
+        canvas.addEventListener("mousemove", updateHover);
+        canvas.addEventListener("pointerdown", updateHover);
+        canvas.addEventListener("mouseleave", () => {
+            hoveredIdx = -1;
+            tooltip.style.display = "none";
+            draw();
+        });
+        [xMetricEl, yMetricEl, schemeEl, alphaEl, categoryEl, refLineEl, colorModeEl, logXEl, logYEl, showFormerEl]
+            .forEach(el => el.addEventListener("input", draw));
+        new ResizeObserver(draw).observe(canvas);
+        draw();
+    </script>
+</body>
+
+</html>
